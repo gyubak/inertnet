@@ -6,7 +6,9 @@ physical state through sensor drop-outs; a Transformer decoder then fuses that
 state with vectorized map + live traffic-signal context. Trajectories are
 decoded one-shot, K=6 modes, from every timestep.
 
-See [`Specification.md`](Specification.md) for the full design rationale.
+See [`Specification.md`](Specification.md) for the full design rationale, and
+[`WRITEUP.md`](WRITEUP.md) for the project report — hypothesis, ablation
+results (mamba vs GRU vs attention under occlusion), and honest limitations.
 
 ## Layout
 

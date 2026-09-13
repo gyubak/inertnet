@@ -246,9 +246,42 @@ work, in order:
 - Document the two fairness caveats plainly in the write-up: attn's
   much smaller capacity (2.28M vs ~12-14M params) and smaller batch (2 vs
   4) — both structurally forced by attn's O(T^2) memory, not a choice.
-- Portfolio polish (still open, unchanged from before): qualitative
-  trajectory visualizations, and the hypothesis -> system -> ablation ->
-  honest-limitations write-up.
+- Portfolio polish:
+  - **Done 2026-09-13**: `ABLATION.md` written (spec 3.4.3 table +
+    occlusion-slice table + honest interpretation, matching
+    `runs/ablation_report.txt`). Also `scripts/visualize_trajectories.py` --
+    mamba/gru/attn side-by-side qualitative trajectory figures (clean /
+    synth-occlusion / natural-occlusion, ranked by attn-vs-mamba ADE gap).
+    Added `matplotlib>=3.8` to `requirements.txt`.
+  - **Run end-to-end on the pod 2026-09-13**, output in `runs/viz/` (9 PNGs +
+    `manifest.json`, 80 batches scanned). Found and fixed two real bugs along
+    the way: `set_aspect(..., adjustable="datalim")` isn't allowed with
+    `sharex`/`sharey` axes (-> `adjustable="box"`), and numpy `float32` isn't
+    JSON-serializable for the manifest (-> explicit `float()` casts). Also
+    had to reinstall the whole env from scratch (`pip install -r
+    requirements.txt && pip install --no-deps blackboxprotobuf==1.0.1 &&
+    pip install --no-deps -e .`) -- pod had been reset since the ablation
+    finished, `mambahybrid`/`blackboxprotobuf` were gone too, not just
+    matplotlib. Spot-checked images visually: map/lanes/stop-signs render
+    correctly, the "recovered state" line looks like a real trajectory not
+    garbage. `synth_00_scan0074_b3_s2.png` is the standout: gap_len=10 (the
+    *entire* observed past window synthetically hidden -- an extreme case,
+    not the ~3-step median from spec 3.3.2) shows mamba staying on-road
+    (ADE 2.59) while gru (8.17) and attn (9.42) both come apart -- attn's
+    predicted fan literally loops back on itself. Good headline image but
+    **flag it as a worst-case, not representative, example** in the write-up;
+    use `synth_01`/`synth_02` (gap_len 3/8) for the typical-case claim.
+  - **Zoom fix 2026-09-13**: initial version axis-scaled to the whole ~150m
+    map extent, making the agent's actual few-metres-to-tens-of-metres motion
+    nearly invisible. Added `zoom_bounds()` -- bounding box over the agent's
+    own past/future/predicted points (not the map), padded 35% with a 12m
+    floor for near-stationary agents -- and set `ax.set_xlim/ylim` per panel
+    before the `adjustable="box"` equal-aspect call. Regenerated all 9
+    figures; confirmed visually, much more legible (e.g. `synth_00`'s
+    attn-mode-collapse loop is now actually visible, was a barely-there squiggle
+    before).
+  - Still open: the hypothesis -> system -> ablation -> honest-limitations
+    write-up itself, which should now embed a few of these `runs/viz/*.png`.
 
 ## How to run (unchanged basics)
 

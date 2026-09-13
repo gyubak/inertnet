@@ -14,6 +14,7 @@ numpy>=1.26
 pyyaml>=6.0
 einops>=0.7
 tqdm>=4.66
+matplotlib>=3.8   # scripts/visualize_trajectories.py only; not needed for training
 
 # blackboxprotobuf 1.0.1 over-pins `protobuf==3.10.0` in its metadata but only
 # touches the stable google.protobuf.internal wire codecs, so we install it
