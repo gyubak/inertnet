@@ -45,14 +45,15 @@ P2_FUTURE_STEPS = 50      # 5 s (t=41..90)
 P2_GAP_STEPS = (5, 10, 15, 20)   # G in {0.5, 1.0, 1.5, 2.0} s
 P2_SEED = 0               # fixed seed for the P2 gap assignment (combined with scenario_id)
 
-# 6 losses
+# 6 losses (λ changed from 1/5/1 to 1/1/1 and EWTA replaced by k=1, PREREG 13)
 LAMBDA_GT = 1.0
-LAMBDA_TRAJ = 5.0
+LAMBDA_TRAJ = 1.0
 LAMBDA_MODE = 1.0
+WTA_K = 1                 # modes updated by L_traj (hard winner-takes-all)
 
 # 6 optimisation
 WEIGHT_DECAY = 0.01
-GRAD_CLIP = 0.5
+GRAD_CLIP_MULTIPLE = 5.0  # clip = 5 x max over models of the median pre-clip norm (PREREG 13, set in PLAN 3)
 BATCH_SIZE = 4
 WARMUP_STEPS = 1000
 

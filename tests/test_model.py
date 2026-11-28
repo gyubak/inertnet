@@ -225,7 +225,7 @@ def test_traj_loss_does_not_reach_gt_head(raws, enc):
         model = tiny_model(enc, detach_anchor=detach).train()
         out = model(b, TRAJ_T)
         assert out["anchor_is_est"][b["pred_mask"]].any()
-        terms = L.loss_terms(out, b, k_modes=6)
+        terms = L.loss_terms(out, b)
         (terms["traj"][0] / terms["traj"][1]).backward()
         g = [p.grad for p in model.gt_head.parameters()]
         zero = all(x is None or torch.count_nonzero(x) == 0 for x in g)
@@ -278,7 +278,7 @@ def test_compiled_bf16_gradients_finite(source, enc):
     f = torch.compile(m)
     with torch.autocast("cuda", dtype=torch.bfloat16):
         out = f(b, TR.TRAJ_T.cuda())
-    loss, _ = L.total_loss(L.loss_terms(out, b, 6))
+    loss, _ = L.total_loss(L.loss_terms(out, b))
     loss.backward()
     bad = [n for n, p in m.named_parameters() if p.grad is not None and not torch.isfinite(p.grad).all()]
     assert torch.isfinite(loss) and not bad, bad

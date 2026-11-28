@@ -1,4 +1,4 @@
-"""Training: lr schedule, EWTA schedule, loss normalisation under gradient
+"""Training: lr schedule, WTA, loss normalisation under gradient
 accumulation (6, memory rule), weight-decay groups, a short run with resume."""
 import json
 import math
@@ -28,8 +28,22 @@ def test_lr_schedule():
     assert all(a >= b for a, b in zip(lrs, lrs[1:]))
 
 
-def test_ewta_schedule():
-    assert [L.ewta_k(p) for p in (0.0, 0.19, 0.2, 0.39, 0.4, 0.59, 0.6, 0.99)] == [6, 6, 3, 3, 2, 2, 1, 1]
+def test_hard_wta_updates_only_the_best_mode(source):
+    """k=1: L_traj's gradient reaches only the lowest-ADE mode of each prediction."""
+    b = _train_batch(source, 1)
+    m = tiny_model("gru")
+    out = m(b, TR.TRAJ_T)
+    traj = out["traj_local"]
+    traj.retain_grad()
+    terms = L.loss_terms(out, b)
+    (terms["traj"][0] / terms["traj"][1]).backward()
+    g = traj.grad.abs().sum((-1, -2))                         # [B,Q,E,K]
+    _, _, _, ade, sel = L._traj_errors(out, b)
+    best = ade.argmin(-1)
+    nz = g > 0
+    assert (nz.sum(-1)[sel] == 1).all()
+    assert (nz.float().argmax(-1)[sel] == best[sel]).all()
+    assert int(L.mode_wins(out, b).sum()) == int(sel.sum())
 
 
 def test_weight_decay_groups():
@@ -53,7 +67,7 @@ def test_count_terms_matches_loss_terms(source):
     m = tiny_model("gru")
     with torch.no_grad():
         out = m(b, TR.TRAJ_T)
-    terms = L.loss_terms(out, b, 6)
+    terms = L.loss_terms(out, b)
     cnt = L.count_terms(b, TR.TRAJ_T)
     for k in cnt:
         assert int(terms[k][1]) == int(cnt[k]), k
@@ -68,7 +82,7 @@ def test_grad_accumulation_equivalence(source, enc):
     for accum in (1, 2, 4):
         m = tiny_model(enc).train()
         opt = torch.optim.SGD(m.parameters(), lr=0.0)
-        TR.train_step(m, m, opt, b, accum, 6, torch.device("cpu"), bf16=False)
+        TR.train_step(m, m, opt, b, accum, torch.device("cpu"), bf16=False, grad_clip=1.0)
         grads[accum] = torch.cat([p.grad.flatten() for p in m.parameters() if p.grad is not None])
     torch.testing.assert_close(grads[2], grads[1], atol=1e-6, rtol=1e-4)
     torch.testing.assert_close(grads[4], grads[1], atol=1e-6, rtol=1e-4)
@@ -80,8 +94,8 @@ def test_gt_loss_split_visible_occluded(source):
     m = tiny_model("gru")
     with torch.no_grad():
         out = m(b)
-    terms = L.loss_terms(out, b, 1)
-    step = L.gt_step_loss(out["gt"], L.gt_targets(b))
+    terms = L.loss_terms(out, b)
+    step = L.gt_step_loss(L.gt_physical(out["gt"]), L.gt_targets(b))
     valid = b["gt_valid"] & b["slot_mask"][..., None]
     occ = b["occ"] & valid
     torch.testing.assert_close(terms["gt_vis"][0] / terms["gt_vis"][1], step[valid & ~occ].mean())
@@ -94,7 +108,7 @@ def test_short_training_run_and_resume(shard, tmp_path):
     base = dict(model="gru", train=[shard], dev=[shard], out=out, steps=6, warmup=2, lr=1e-3,
                 batch=2, accum=2, compile=False, bf16=False, workers=0, log_every=1, save_every=3,
                 num_slots=TEST_SLOTS, d_model=32, n_layers=2, index_cache=str(tmp_path / "idx"),
-                dev_max_scenes=4, mamba_backend="ref")
+                dev_max_scenes=4, mamba_backend="ref", grad_clip=1.0)
     TR.train(TR.TrainConfig(**{**base, "stop_at": 3}))      # interrupted run
     ck = torch.load(os.path.join(out, "last.pt"), weights_only=False)
     assert ck["step"] == 3
@@ -111,3 +125,24 @@ def test_short_training_run_and_resume(shard, tmp_path):
     b = torch.load(os.path.join(out2, "last.pt"), weights_only=False)["model"]
     for k in a:
         torch.testing.assert_close(a[k], b[k], atol=1e-6, rtol=1e-5)
+
+
+def test_losses_in_physical_units(source):
+    """A 1 m position error costs smooth_l1(1 m, beta=1) = 0.5 per coordinate, whatever the
+    internal normalisation; a 1 m/s velocity error costs the same."""
+    b = _train_batch(source, 1)
+    tgt = L.gt_targets(b)
+    pred = tgt.clone()
+    pred[..., 0] += 1.0                                   # +1 m in x
+    step = L.gt_step_loss(pred, tgt)
+    valid = b["gt_valid"]
+    torch.testing.assert_close(step[valid], torch.full_like(step[valid], 0.5 / 3))
+    pred = tgt.clone()
+    pred[..., 8] += 1.0                                   # +1 m/s in vx
+    torch.testing.assert_close(L.gt_step_loss(pred, tgt)[valid], torch.full_like(step[valid], 0.5 / 2))
+    # GT Head output is normalised; gt_physical undoes it exactly
+    from inertnet.data.dataset import agent_features
+    norm = torch.from_numpy(agent_features(b["gt_pos"][0].numpy(), b["gt_heading"][0].numpy(),
+                                           b["gt_size"][0].numpy(), b["gt_vel"][0].numpy(),
+                                           b["gt_valid"][0].numpy()))
+    torch.testing.assert_close(L.gt_physical(norm)[b["gt_valid"][0]], tgt[0][b["gt_valid"][0]], atol=1e-4, rtol=1e-5)

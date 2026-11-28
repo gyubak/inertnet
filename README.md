@@ -33,8 +33,13 @@ offset index (`*.offidx.json`) is written to `--index-cache`.
 # 4.3 slot count and 7.4 per-split trajectory-type shares
 python scripts/dataset_stats.py --split train=DIR --split dev=DIR --split test=DIR --out stats.json
 
-# training (pilot example: PREREG 6)
-python -m inertnet.train.trainer --model mamba --train TRAIN_DIR --dev DEV_DIR \
+# PLAN 3: grad-clip threshold (PREREG 13): both models once without clipping, then
+python -m inertnet.train.trainer --model gru --train TRAIN_DIR --grad-clip 0 --log-every 1 \
+    --steps 1000 --warmup 200 --lr 2e-4 --seed 0 --out runs/clipmeasure_gru      # same for mamba
+python scripts/grad_clip_from_logs.py runs/clipmeasure_gru runs/clipmeasure_mamba
+
+# training (pilot example: PREREG 6); --grad-clip is required
+python -m inertnet.train.trainer --model mamba --train TRAIN_DIR --dev DEV_DIR --grad-clip CLIP \
     --steps 2000 --warmup 200 --lr 2e-4 --seed 0 --out runs/pilot_mamba_lr2e-4_s0
 #   memory rules (6): --checkpoint-layers ; --batch 4 --accum 2 ; --batch 4 --accum 4
 #   an interrupted run resumes from <out>/last.pt with the same command

@@ -1,11 +1,13 @@
-"""Losses (PREREG 6): L = 1.0 L_gt + 5.0 L_traj + 1.0 L_mode.
+"""Losses (PREREG 6): L = λ_gt L_gt + λ_traj L_traj + λ_mode L_mode.
 
 Each term is returned as (sum, count) so gradient accumulation can normalise
 by the whole effective batch (6, memory rule). ``total(terms, counts)`` turns
 them into the loss; for a single micro-batch counts are its own.
 
-Targets are in the normalised units of the input features (pos/50 m,
-vel/10 m/s, size/10 m); smooth L1 uses beta = SMOOTH_L1_BETA in those units.
+Regression losses are computed in physical units: metres (position, size,
+trajectory), m/s (velocity), unitless (sin, cos of heading), with smooth L1
+beta = 1 (PREREG 13). The networks emit normalised values (``POS_SCALE`` etc.,
+numerical conditioning only); they are converted back before the loss.
 """
 from __future__ import annotations
 
@@ -16,24 +18,20 @@ from .. import constants as C
 from ..data.dataset import POS_SCALE, SIZE_SCALE, VEL_SCALE
 from ..model.inertnet import scene_to_local
 
-SMOOTH_L1_BETA = 0.1
-
-
-def ewta_k(progress: float, num_modes: int = C.NUM_MODES) -> int:
-    """Evolving WTA: modes updated = 6 / 3 / 2 / 1 over 0-20 / 20-40 / 40-60 / 60-100 % (6)."""
-    if progress < 0.2:
-        return num_modes
-    if progress < 0.4:
-        return 3
-    if progress < 0.6:
-        return 2
-    return 1
+SMOOTH_L1_BETA = 1.0
 
 
 def gt_targets(b: dict) -> torch.Tensor:
+    """[.., 10] physical GT state: pos (m), sin, cos, size (m), vel (m/s)."""
     h = b["gt_heading"]
-    return torch.cat([b["gt_pos"] / POS_SCALE, torch.sin(h)[..., None], torch.cos(h)[..., None],
-                      b["gt_size"] / SIZE_SCALE, b["gt_vel"] / VEL_SCALE], -1)
+    return torch.cat([b["gt_pos"], torch.sin(h)[..., None], torch.cos(h)[..., None],
+                      b["gt_size"], b["gt_vel"]], -1)
+
+
+def gt_physical(pred: torch.Tensor) -> torch.Tensor:
+    """GT Head output (normalised) -> physical units, layout as gt_targets."""
+    return torch.cat([pred[..., 0:3] * POS_SCALE, pred[..., 3:5], pred[..., 5:8] * SIZE_SCALE,
+                      pred[..., 8:10] * VEL_SCALE], -1)
 
 
 def _sl1(a, b):
@@ -41,7 +39,8 @@ def _sl1(a, b):
 
 
 def gt_step_loss(pred: torch.Tensor, tgt: torch.Tensor) -> torch.Tensor:
-    """Per-step L_gt: sum over (pos, heading, size, vel) of the per-component mean."""
+    """Per-step L_gt (physical units): sum over (pos, heading, size, vel) of the
+    per-component mean of smooth L1."""
     e = _sl1(pred, tgt)
     return (e[..., 0:3].mean(-1) + e[..., 3:5].mean(-1) + e[..., 5:8].mean(-1) + e[..., 8:10].mean(-1))
 
@@ -60,27 +59,44 @@ def future_targets(b: dict, slots: torch.Tensor, traj_t: torch.Tensor, F_: int):
     return xy, valid
 
 
-def loss_terms(out: dict, b: dict, k_modes: int) -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
-    """{name: (sum, count)} for gt_vis, gt_occ, traj, mode."""
+def _traj_errors(out: dict, b: dict):
+    """Trajectory in metres (anchor frame), target, future validity, per-mode ADE, selection."""
+    traj = out["traj_local"] * POS_SCALE                             # [B,Q,E,K,F,2] m, anchor frame
+    Fh = traj.shape[-2]
+    xy, fv = future_targets(b, b["pred_slots"], out["traj_t"], Fh)
+    tgt = scene_to_local(xy, out["anchor"]) * POS_SCALE              # [B,Q,E,F,2] m; anchor detached
+    sel = b["pred_mask"][..., None] & fv.any(-1)                     # [B,Q,E]
+    fvf = fv[..., None, :].float()                                    # [B,Q,E,1,F]
+    dist = torch.linalg.vector_norm(traj - tgt[:, :, :, None], dim=-1)   # [B,Q,E,K,F]
+    ade = (dist * fvf).sum(-1) / fvf.sum(-1).clamp_min(1.0)           # [B,Q,E,K]
+    return traj, tgt, fvf, ade, sel
+
+
+@torch.no_grad()
+def mode_wins(out: dict, b: dict) -> torch.Tensor:
+    """[K] number of predictions each mode wins (lowest ADE): dead-mode check."""
+    _, _, _, ade, sel = _traj_errors(out, b)
+    best = ade.argmin(-1)[sel]
+    return torch.bincount(best, minlength=ade.shape[-1])
+
+
+def loss_terms(out: dict, b: dict, k_modes: int = C.WTA_K) -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
+    """{name: (sum, count)} for gt_vis, gt_occ, traj, mode.
+
+    L_traj: smooth L1 of the k_modes lowest-ADE modes (k=1: winner-takes-all).
+    """
     valid = b["gt_valid"] & b["slot_mask"][..., None]
     T_out = out["gt"].shape[2]
     valid = valid[:, :, :T_out]
     occ = b["occ"][:, :, :T_out] & valid
     vis = valid & ~occ
-    step = gt_step_loss(out["gt"], gt_targets(b)[:, :, :T_out])
+    step = gt_step_loss(gt_physical(out["gt"]), gt_targets(b)[:, :, :T_out])
     terms = {
         "gt_vis": ((step * vis).sum(), vis.sum()),
         "gt_occ": ((step * occ).sum(), occ.sum()),
     }
     if "traj_local" in out:
-        traj = out["traj_local"]                                     # [B,Q,E,K,F,2]
-        Fh = traj.shape[-2]
-        xy, fv = future_targets(b, b["pred_slots"], out["traj_t"], Fh)
-        tgt = scene_to_local(xy, out["anchor"])                      # [B,Q,E,F,2]; anchor detached
-        sel = b["pred_mask"][..., None] & fv.any(-1)                 # [B,Q,E]
-        fvf = fv[..., None, :].float()                                # [B,Q,E,1,F]
-        dist = torch.linalg.vector_norm(traj - tgt[:, :, :, None], dim=-1)   # [B,Q,E,K,F]
-        ade = (dist * fvf).sum(-1) / fvf.sum(-1).clamp_min(1.0)       # [B,Q,E,K]
+        traj, tgt, fvf, ade, sel = _traj_errors(out, b)
         per_mode = (_sl1(traj, tgt[:, :, :, None].expand_as(traj)).mean(-1) * fvf).sum(-1) \
             / fvf.sum(-1).clamp_min(1.0)                              # [B,Q,E,K]
         topk = ade.detach().topk(k_modes, dim=-1, largest=False).indices

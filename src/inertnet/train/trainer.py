@@ -73,6 +73,7 @@ class TrainConfig:
     index_cache: str = "cache/offidx"
     dev_max_scenes: int = 0            # 0 = whole dev set
     stop_at: int = 0                   # stop this invocation at this step (resume later); 0 = off
+    grad_clip: float | None = None     # required: value fixed in PLAN 3 (PREREG 13); 0 = no clipping
     # small-model overrides for local smoke runs (None = PREREG values)
     d_model: int | None = None
     n_layers: int | None = None
@@ -109,33 +110,37 @@ def micro_batches(batch: dict, n: int) -> list[dict]:
     return out
 
 
-def train_step(model, fwd, opt, batch: dict, accum: int, k_modes: int, device, bf16: bool):
+def train_step(model, fwd, opt, batch: dict, accum: int, device, bf16: bool, grad_clip: float):
     """One optimiser update on an effective batch (split into ``accum`` micro-batches).
 
     Each term is normalised by its count over the whole effective batch (6).
+    grad_clip <= 0 disables clipping; the logged grad_norm is always pre-clip.
     """
     traj_t = TRAJ_T.to(device)
     counts = L.count_terms(batch, traj_t)
     logs = {k: 0.0 for k in ("loss", "gt_vis", "gt_occ", "traj", "mode")}
+    wins = torch.zeros(C.NUM_MODES, dtype=torch.long, device=device)
     opt.zero_grad(set_to_none=True)
     for mb in micro_batches(batch, accum):
         with torch.autocast(device.type, dtype=torch.bfloat16, enabled=bf16 and device.type == "cuda"):
             out = fwd(mb, traj_t)
-        terms = L.loss_terms(out, mb, k_modes)
+        terms = L.loss_terms(out, mb)
+        wins += L.mode_wins(out, mb)
         loss, parts = L.total_loss(terms, counts)
         loss.backward()
         logs["loss"] += float(loss.detach())
         for k, v in parts.items():
             logs[k] += float(v)
-    gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), C.GRAD_CLIP)
+    gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip if grad_clip > 0 else float("inf"))
     opt.step()
     logs["grad_norm"] = float(gnorm)
+    logs["mode_wins"] = wins.tolist()
     return logs
 
 
 @torch.no_grad()
 def dev_loss(model, loader, device, bf16: bool) -> dict:
-    """Training loss on the dev set (fixed occlusion seed, no rotation, EWTA k=1)."""
+    """Training loss on the dev set (fixed occlusion seed, no rotation)."""
     model.eval()
     traj_t = TRAJ_T.to(device)
     sums: dict[str, float] = {}
@@ -144,7 +149,7 @@ def dev_loss(model, loader, device, bf16: bool) -> dict:
         batch = D.to_device(batch, device)
         with torch.autocast(device.type, dtype=torch.bfloat16, enabled=bf16 and device.type == "cuda"):
             out = model(batch, traj_t)
-        for k, (s, c) in L.loss_terms(out, batch, 1).items():
+        for k, (s, c) in L.loss_terms(out, batch).items():
             sums[k] = sums.get(k, 0.0) + float(s)
             counts[k] = counts.get(k, 0.0) + float(c)
     terms = {k: (torch.tensor(sums[k]), torch.tensor(counts[k])) for k in sums}
@@ -173,6 +178,9 @@ class _Offset(torch.utils.data.Dataset):
 
 
 def train(tc: TrainConfig) -> dict:
+    if tc.grad_clip is None:
+        raise ValueError("--grad-clip is required (PREREG 13: fixed in PLAN 3; 0 = no clipping, "
+                         "used only for the PLAN 3 measurement run)")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     os.makedirs(tc.out, exist_ok=True)
     torch.manual_seed(tc.seed)
@@ -217,6 +225,7 @@ def train(tc: TrainConfig) -> dict:
     log_f = open(os.path.join(tc.out, "log.jsonl"), "a")
     model.train()
     t_last, n_last = time.time(), 0
+    wins_acc = np.zeros(C.NUM_MODES, np.int64)
     step = start
     for batch in loader:
         if step >= tc.steps or (tc.stop_at and step >= tc.stop_at):
@@ -225,8 +234,8 @@ def train(tc: TrainConfig) -> dict:
         for g in opt.param_groups:
             g["lr"] = lr
         batch = D.to_device(_pad_pred(batch), device)
-        k = L.ewta_k(step / tc.steps)
-        logs = train_step(model, fwd, opt, batch, tc.accum, k, device, tc.bf16)
+        logs = train_step(model, fwd, opt, batch, tc.accum, device, tc.bf16, tc.grad_clip)
+        wins_acc += np.asarray(logs.pop("mode_wins"))
         step += 1
         n_last += 1
         if not math.isfinite(logs["loss"]):
@@ -235,8 +244,10 @@ def train(tc: TrainConfig) -> dict:
             break
         if step % tc.log_every == 0 or step == tc.steps:
             dt = time.time() - t_last
-            rec = {"step": step, "lr": lr, "k": k, **logs, "sec_per_step": dt / n_last,
-                   "slots": int(batch["vis"].shape[1])}
+            rec = {"step": step, "lr": lr, **logs, "sec_per_step": dt / n_last,
+                   "slots": int(batch["vis"].shape[1]),
+                   "mode_win_share": [round(float(x), 4) for x in wins_acc / max(1, wins_acc.sum())]}
+            wins_acc[:] = 0
             if device.type == "cuda":
                 rec["max_mem_gb"] = torch.cuda.max_memory_allocated() / 2**30
             log_f.write(json.dumps(rec) + "\n")
@@ -273,7 +284,7 @@ def parse_args(argv=None) -> TrainConfig:
         elif isinstance(v, list):
             p.add_argument(f"--{f.name.replace('_', '-')}", nargs="*", default=v)
         else:
-            typ = type(v) if v is not None else int
+            typ = type(v) if v is not None else (float if f.name == "grad_clip" else int)
             p.add_argument(f"--{f.name.replace('_', '-')}", type=typ, default=v)
     return TrainConfig(**vars(p.parse_args(argv)))
 
