@@ -223,6 +223,7 @@ def train(tc: TrainConfig) -> dict:
     loader = make_loader(_Offset(stream, start * tc.batch), tc.batch, tc.workers, collate)
 
     log_f = open(os.path.join(tc.out, "log.jsonl"), "a")
+    diverged = False
     model.train()
     t_last, n_last = time.time(), 0
     wins_acc = np.zeros(C.NUM_MODES, np.int64)
@@ -241,6 +242,7 @@ def train(tc: TrainConfig) -> dict:
         if not math.isfinite(logs["loss"]):
             print(f"step {step}: non-finite loss, stopping")
             log_f.write(json.dumps({"step": step, "diverged": True, **logs}) + "\n")
+            diverged = True
             break
         if step % tc.log_every == 0 or step == tc.steps:
             dt = time.time() - t_last
@@ -261,8 +263,8 @@ def train(tc: TrainConfig) -> dict:
             os.replace(ck_path + ".tmp", ck_path)
     log_f.close()
 
-    result = {"step": step}
-    if tc.dev and step >= tc.steps:
+    result = {"step": step, "diverged": diverged}
+    if tc.dev and step >= tc.steps and not diverged:
         dsrc = D.SceneSource(D.list_shards(tc.dev), tc.index_cache)
         idx = np.arange(len(dsrc)) if not tc.dev_max_scenes else np.arange(min(tc.dev_max_scenes, len(dsrc)))
         dds = D.SceneDataset(dsrc, "devloss", dcfg, idx)
@@ -290,4 +292,6 @@ def parse_args(argv=None) -> TrainConfig:
 
 
 if __name__ == "__main__":
-    train(parse_args())
+    import sys
+    res = train(parse_args())
+    sys.exit(3 if res.get("diverged") else 0)    # 3: non-finite loss (PREREG 11)
