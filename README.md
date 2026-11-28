@@ -6,8 +6,13 @@ Implementation of [PREREG.md](PREREG.md). Steps are listed in [PLAN.md](PLAN.md)
 
 ```bash
 pip install -r requirements.txt && pip install --no-deps -e .
-# pod only (PLAN 3): fused Mamba kernels. Without them the pure-PyTorch reference Mamba is used.
-pip install "mamba-ssm>=2.2.4" "causal-conv1d>=1.5.0" --no-build-isolation
+# pod only (PLAN 3): fused Mamba kernels (prebuilt for torch 2.8 / CUDA 12 / cp312).
+# Install WITHOUT dependencies: mamba-ssm >= 2.3 requires triton >= 3.5 and pip then
+# replaces torch 2.8 (and overwrites its CUDA 12 cuDNN/NCCL libraries).
+pip install --no-deps https://github.com/state-spaces/mamba/releases/download/v2.2.5/mamba_ssm-2.2.5+cu12torch2.8cxx11abiTRUE-cp312-cp312-linux_x86_64.whl
+pip install --no-deps https://github.com/Dao-AILab/causal-conv1d/releases/download/v1.7.0/causal_conv1d-1.7.0+cu12torch2.8cxx11abiTRUE-cp312-cp312-linux_x86_64.whl
+pip install "transformers==4.46.3"   # imported by mamba_ssm/__init__; 5.x removed GreedySearchDecoderOnlyOutput
+# Without these the pure-PyTorch reference Mamba is used.
 ```
 
 Data: WOMD v1.3.1 `uncompressed/scenario` TFRecord shards. On the pod the splits are

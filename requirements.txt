@@ -2,5 +2,6 @@
 numpy>=1.26
 protobuf>=5
 pytest>=8
-# Pod only (PLAN 3). Without these the pure-PyTorch reference Mamba is used.
-#   pip install "mamba-ssm>=2.2.4" "causal-conv1d>=1.5.0" --no-build-isolation
+# Pod only (PLAN 3): see README "Setup" (mamba-ssm 2.2.5 and causal-conv1d 1.7.0 wheels
+# installed with --no-deps, transformers==4.46.3). Do not let pip resolve mamba-ssm's
+# dependencies: it upgrades torch.

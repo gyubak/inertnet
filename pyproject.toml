@@ -15,8 +15,8 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
-# Fused Mamba kernels (pod only). Without them the pure-PyTorch reference is used.
-mamba = ["mamba-ssm>=2.2.4", "causal-conv1d>=1.5.0"]
+# Fused Mamba kernels (pod only): install the wheels listed in README with --no-deps.
+mamba = ["mamba-ssm==2.2.5", "causal-conv1d==1.7.0", "transformers==4.46.3"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

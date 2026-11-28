@@ -282,3 +282,23 @@ def test_compiled_bf16_gradients_finite(source, enc):
     loss.backward()
     bad = [n for n, p in m.named_parameters() if p.grad is not None and not torch.isfinite(p.grad).all()]
     assert torch.isfinite(loss) and not bad, bad
+
+
+@pytest.mark.skipif(not (E.HAS_MAMBA_SSM and torch.cuda.is_available()), reason="mamba-ssm / CUDA not available")
+def test_mamba_fast_and_reference_gradients_match():
+    """The fused kernels and the reference give the same gradients (fp32), and the
+    fused path runs under bf16 autocast."""
+    torch.manual_seed(0)
+    ref = E.MambaLayer(64, 16, 4, 2, backend="ref").cuda()
+    fast = E.MambaLayer(64, 16, 4, 2, backend="fast").cuda()
+    fast.load_state_dict(ref.state_dict())
+    x = torch.randn(6, 91, 64, device="cuda")
+    w = torch.randn(6, 91, 64, device="cuda")
+    for m in (ref, fast):
+        (m(x) * w).sum().backward()
+    for (n, a), (_, b) in zip(ref.named_parameters(), fast.named_parameters()):
+        torch.testing.assert_close(b.grad, a.grad, atol=2e-3, rtol=2e-3, msg=n)
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        y = fast(x)
+    y.float().sum().backward()
+    assert torch.isfinite(y).all()
