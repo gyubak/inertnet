@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "inertnet"
+version = "2.0.0"
+description = "INERTNET v2: Mamba vs GRU temporal encoder for WOMD trajectory prediction (pre-registered)"
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.7",
+    "numpy>=1.26",
+    "protobuf>=5",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+# Fused Mamba kernels (pod only). Without them the pure-PyTorch reference is used.
+mamba = ["mamba-ssm>=2.2.4", "causal-conv1d>=1.5.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+markers = [
+    "data: needs a real WOMD shard (set INERTNET_DATA or put shards in /root/dataset/womd)",
+    "cuda: needs a CUDA GPU",
+]

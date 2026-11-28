@@ -1,0 +1,6 @@
+# torch is expected to come from the base image (RTX 5090 needs torch>=2.7 / CUDA 12.8+).
+numpy>=1.26
+protobuf>=5
+pytest>=8
+# Pod only (PLAN 3). Without these the pure-PyTorch reference Mamba is used.
+#   pip install "mamba-ssm>=2.2.4" "causal-conv1d>=1.5.0" --no-build-isolation
