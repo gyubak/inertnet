@@ -9,12 +9,23 @@
 
 ## 1. 데이터 준비
 
-- [ ] 버전: WOMD v1.3.1 scenario 형식(`gs://waymo_open_dataset_motion_v_1_3_1/uncompressed/scenario`). 세 집합 모두 이 버전으로 받는다.
-- [ ] 내려받는다: validation 00010–00019 (시험), training 00090–00094 (개발)
-- [ ] pod에 training 00000–00089가 남아 있는지 확인하고 없으면 다시 내려받는다.
-- [ ] 지운다: testing shard 10개(미래 정답이 없어 쓸 수 없다), validation 00000–00009(v1이 사용했다)
+- [x] 버전: WOMD v1.3.1 scenario 형식(`gs://waymo_open_dataset_motion_v_1_3_1/uncompressed/scenario`). 세 집합 모두 이 버전으로 받는다.
+- [x] 내려받는다: validation 00010–00019 (시험), training 00090–00094 (개발)
+- [x] pod에 training 00000–00089가 남아 있는지 확인하고 없으면 다시 내려받는다.
+- [x] 지운다: testing shard 10개(미래 정답이 없어 쓸 수 없다), validation 00000–00009(v1이 사용했다)
 
 ## 2. 구현과 테스트 (로컬)
+
+### 구현
+
+PREREG의 절 번호를 따라 구현한다.
+
+- [ ] 데이터: scenario 파서, 슬롯 배정(4.3), 지도 조각화와 신호 상태(4.4), 학습 가림(5.2), P1·P2 평가 가림(5.3, 고정 시드)
+- [ ] 모델: 에이전트 토큰과 결측 토큰, 지도 토큰, Cross-Attn, encoder(Mamba, 셀 단위 GRU, 순수 PyTorch 참조 Mamba), GT Head, Traj Head와 기준점(4.1, 4.2)
+- [ ] 학습: 손실 세 개(6절), lr 스케줄, bf16, torch.compile, 시드, 메모리 규칙
+- [ ] 평가: P1·P2 지표(7.1, 7.2), 등속 기준선(7.3), 운동 유형 분류(7.4), 집계와 bootstrap 판정(7.5, 8), 게이트 기록(9.1)
+
+### 테스트
 
 v1의 문제 다섯 개는 모두 학습이 끝난 뒤 코드 검토에서 발견되었다. 이번에는 아래 테스트를 학습 전에 통과시킨다.
 
