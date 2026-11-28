@@ -41,6 +41,7 @@ v1의 문제 다섯 개는 모두 학습이 끝난 뒤 코드 검토에서 발�
 ## 3. 동작 확인 (pod)
 
 - [ ] mamba-ssm을 설치하고 데이터를 읽은 뒤 두 모델을 수백 스텝 학습한다.
+- [ ] grad clip을 정한다: 두 모델을 클립 없이 1,000스텝 학습하고(`--grad-clip 0 --log-every 1`, lr 2e-4, warmup 200) `scripts/grad_clip_from_logs.py`로 값을 구한다. 값을 PREREG 13절에 기록한다.
 - [ ] 메모리를 확인한다. batch 4가 들어가지 않으면 PREREG 6절의 메모리 규칙을 차례로 적용한다.
 - [ ] 정해진 메모리 설정과 슬롯 수를 PREREG 13절에 기록한다.
 
