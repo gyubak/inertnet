@@ -5,10 +5,11 @@
 ## 0. PREREG 공개
 
 - [x] PREREG 커밋 (`f76843c`)
-- [ ] GitHub에 push한다. 규칙 1(코드보다 먼저 커밋)의 근거는 공개된 커밋 시각이다. 로컬 커밋만으로는 이것을 증명할 수 없다.
+- [x] GitHub에 push한다. 규칙 1(코드보다 먼저 커밋)의 근거는 공개된 커밋 시각이다. 로컬 커밋만으로는 이것을 증명할 수 없다.
 
 ## 1. 데이터 준비
 
+- [ ] 버전: WOMD v1.3.1 scenario 형식(`gs://waymo_open_dataset_motion_v_1_3_1/uncompressed/scenario`). 세 집합 모두 이 버전으로 받는다.
 - [ ] 내려받는다: validation 00010–00019 (시험), training 00090–00094 (개발)
 - [ ] pod에 training 00000–00089가 남아 있는지 확인하고 없으면 다시 내려받는다.
 - [ ] 지운다: testing shard 10개(미래 정답이 없어 쓸 수 없다), validation 00000–00009(v1이 사용했다)
