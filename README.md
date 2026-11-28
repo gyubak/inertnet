@@ -10,7 +10,9 @@ pip install -r requirements.txt && pip install --no-deps -e .
 pip install "mamba-ssm>=2.2.4" "causal-conv1d>=1.5.0" --no-build-isolation
 ```
 
-Data: WOMD v1.3.1 `uncompressed/scenario` TFRecord shards. They are parsed on the
+Data: WOMD v1.3.1 `uncompressed/scenario` TFRecord shards. On the pod the splits are
+`/root/dataset/womd/splits/{train,dev,test}` (symlinks: training 00000–00089, training
+00090–00094, validation 00010–00019). They are parsed on the
 fly (about 20 ms per scene), so no preprocessing step is needed. On first use an
 offset index (`*.offidx.json`) is written to `--index-cache`.
 
@@ -57,7 +59,7 @@ python -m inertnet.eval.judge --mamba runs/main_mamba/test --gru runs/main_gru/t
 ## Tests
 
 ```bash
-pytest -q                          # data tests use INERTNET_DATA (default /root/dataset/womd)
+pytest -q                          # data tests use INERTNET_DATA (default /root/dataset/womd/splits/train)
 pytest -q -m "not cuda"            # skip the GPU compile test
 ```
 

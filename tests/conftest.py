@@ -9,7 +9,7 @@ from inertnet.data import dataset as D
 from inertnet.data import process, scenario, tfrecord
 from inertnet.model.inertnet import InertNet, ModelConfig
 
-DATA = os.environ.get("INERTNET_DATA", "/root/dataset/womd")
+DATA = os.environ.get("INERTNET_DATA", "/root/dataset/womd/splits/train")
 TEST_SLOTS = 16   # small slot cap keeps CPU tests fast (the reference Mamba scan is O(N·E·S) per step)
 
 
