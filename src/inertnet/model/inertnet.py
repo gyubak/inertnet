@@ -133,8 +133,9 @@ class InertNet(nn.Module):
         return torch.where(vis[..., None], x, missing.to(x.dtype))
 
     def forward(self, b: dict, traj_t: torch.Tensor | None = None, return_gates: bool = False,
-                dt_mult: float = 1.0) -> dict:
-        """traj_t: [E] long start steps for Traj Head (None: skip Traj Head)."""
+                dt_mult: float = 1.0, return_hidden: bool = False) -> dict:
+        """traj_t: [E] long start steps for Traj Head (None: skip Traj Head).
+        return_hidden: also return the encoder output h [B,S,T,D] (analysis only)."""
         x = self.step_inputs(b)
         B, S, T, D = x.shape
         enc = self.encoder(x.reshape(B * S, T, D), return_gates=return_gates, dt_mult=dt_mult)
@@ -143,6 +144,8 @@ class InertNet(nn.Module):
         out = {"gt": self.gt_head(h).float()}                       # [B,S,T,10]
         if gates is not None:
             out["gates"] = gates.view(B, S, T, -1)
+        if return_hidden:
+            out["h"] = h
         if traj_t is not None:
             out.update(self.predict(b, h, out["gt"], traj_t))
         return out
