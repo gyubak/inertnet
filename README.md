@@ -55,7 +55,11 @@ python -m inertnet.train.trainer --model mamba --train TRAIN_DIR --dev DEV_DIR -
 python -m inertnet.eval.evaluate --ckpt runs/X/last.pt --data DIR --out runs/X/eval_dev
 python -m inertnet.eval.evaluate --data DIR --out runs/cv_only          # CV baseline only
 
-# 8.2 verdict
+# PLAN 5: the single test-set evaluation (guards: both main runs finished, not run before,
+# pre-test commits pushed) -> runs/test/{gru,mamba}, runs/test/judgement.json
+python scripts/run_test.py
+
+# 8.2 verdict (run_test.py calls this)
 python scripts/collect_seed_metrics.py --mamba D0 D1 D2 --gru D0 D1 D2 --out seed_metrics.json
 python -m inertnet.eval.judge --mamba runs/main_mamba/test --gru runs/main_gru/test \
     --seed-metrics seed_metrics.json --out judgement.json
