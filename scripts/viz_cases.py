@@ -49,12 +49,12 @@ READ_ME = """# 사례 그림 (탐색적 분석)
 
 ## 그림 읽는 법
 
-- 한 그림에 같은 장면을 두 번 그렸다. 왼쪽은 Mamba, 오른쪽은 GRU의 예측이다.
-- **파란 선**: 모델이 입력으로 본 과거 궤적이다.
-- **빨간 점선**(P2만): 가린 구간의 실제 궤적이다. 모델은 이 구간을 보지 못하였다. 빨간 ○는 예측 시점의 실제 위치, 빨간 ×는 모델이 추정한 위치이다.
+- 한 그림에 같은 장면을 두 번 그렸다. 왼쪽은 Mamba이고 오른쪽은 GRU의 예측이다.
+- **파란 선**: 모델이 관측한 에이전트의 과거 궤적이다.
+- **빨간 점선**(P2만): occlusion 동안 에이전트가 실제로 이동한 궤적이다. 모델은 이 구간을 보지 못하였다. 빨간 ○는 예측 시점의 실제 위치이고 빨간 ×는 모델이 추정한 위치이다.
 - **검은 선**: 실제 미래 궤적(정답)이다.
-- **색 선 6개**: 모델이 예측한 미래 궤적 후보 6개(모드)이다. 범례에 각 모드의 확률을 적었다. 선이 진할수록 확률이 높다. ★ 표시가 붙은 모드가 정답에 가장 가까운 모드이며, minADE는 이 모드의 평균 오차이다. 각 선 끝의 점이 예측 마지막 시점의 위치이다.
-- **지도**: 진한 선은 모델이 입력으로 받은 지도 조각(최대 512개)이고, 옅은 선은 받지 못한 지도이다. 모델은 과거(t≤10)에 관측된 에이전트 근처의 지도만 받으므로, 빠르게 멀리 가는 차량의 앞쪽 도로는 입력에 없을 수 있다.
+- **색 선 6개**: 모델이 예측한 미래 경로 후보 6개(K=6)이다. 범례에 각 경로의 확률을 적었고 선이 진할수록 확률이 높다. ★ 표시가 붙은 경로가 정답에 가장 가까운 경로이며 오른쪽 위의 minADE는 이 경로의 평균 오차이다. 선 끝의 점은 예측 마지막 시점의 위치이다.
+- 두 패널 중 minADE가 더 작은 모델의 제목을 굵게 표시하였다.
 - **회색 네모**: 예측 시점에 보이는 주변 에이전트이다.
 - **축**: 단위는 m이다. 원점은 t=10 시점의 자율주행차 위치이고 x축은 그 진행 방향이다.
 
@@ -138,20 +138,17 @@ def view_box(scene, sample, slot, t0, steps, preds):
     return c - span / 2, c + span / 2
 
 
-def draw(ax, raw, scene, sample, slot, pred, prob, anchor, t0, steps, box, title):
+def draw(ax, raw, scene, sample, slot, pred, prob, anchor, t0, steps, box, title, minade, better):
     lo, hi = box
-    # map the model did not receive (light), then the segments it did receive (dark)
-    for el in raw.map_elements:
+    for el in raw.map_elements:                      # the whole map, input or not
         p = process.to_scene_frame(el.points, scene.origin[:2], scene.yaw)
-        if len(p) > 1:
-            ax.plot(p[:, 0], p[:, 1], "-", color="#e6e6e6", lw=0.6, zorder=0)
-    for j in range(len(scene.seg_kind)):
-        pts = scene.seg_pts[j][scene.seg_pt_mask[j]]
-        col, lw = MAP_STYLE.get(int(scene.seg_kind[j]), ("#bbbbbb", 0.7))
-        if len(pts) == 1:
-            ax.plot(pts[:, 0], pts[:, 1], "o", color=col, ms=lw, zorder=1)
+        col, lw = MAP_STYLE.get(int(el.kind), ("#bbbbbb", 0.7))
+        if el.closed:
+            p = np.vstack([p, p[:1]])
+        if len(p) == 1:
+            ax.plot(p[:, 0], p[:, 1], "o", color=col, ms=lw, zorder=1)
         else:
-            ax.plot(pts[:, 0], pts[:, 1], "-", color=col, lw=lw, zorder=1)
+            ax.plot(p[:, 0], p[:, 1], "-", color=col, lw=lw, zorder=1)
     vis_t0 = sample["vis"][:, t0]
     others = [a for a in range(len(vis_t0)) if vis_t0[a] and a != slot]
     ax.plot(scene.pos[others, t0, 0], scene.pos[others, t0, 1], "s", color="#808080", ms=3.5, zorder=2)
@@ -180,30 +177,29 @@ def draw(ax, raw, scene, sample, slot, pred, prob, anchor, t0, steps, box, title
         ax.plot(tr[:, 0], tr[:, 1], "-", color=col, alpha=alpha, lw=lw, zorder=4)
         ax.plot(tr[-1, 0], tr[-1, 1], "o", color=col, alpha=alpha, ms=4, zorder=4)
         star = " ★" if k == best else ""
-        handles.append(Line2D([], [], color=col, alpha=alpha, lw=lw,
-                              label=f"예측 모드 {rank + 1} (확률 {prob[k]:.0%}){star}"))
-    ax.legend(handles=handles, loc="upper left", fontsize=8, framealpha=0.85, title="예측 궤적", title_fontsize=8)
+        handles.append(Line2D([], [], color=col, alpha=alpha, lw=lw, label=f"경로 {rank + 1} ({prob[k]:.0%}){star}"))
+    ax.legend(handles=handles, loc="upper left", fontsize=8, framealpha=0.9, title="예측 경로 (K=6)", title_fontsize=8)
+    ax.text(0.98, 0.98, f"minADE = {minade:.2f} m", transform=ax.transAxes, ha="right", va="top", fontsize=11,
+            bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="#bbbbbb"), zorder=10)
     ax.set_xlim(lo[0], hi[0])
     ax.set_ylim(lo[1], hi[1])
     ax.set_aspect("equal", adjustable="datalim")
     ax.set_xlabel("x (m)", fontsize=9)
     ax.set_ylabel("y (m)", fontsize=9)
     ax.tick_params(labelsize=8)
-    ax.set_title(title, fontsize=11)
+    ax.set_title(title, fontsize=13, fontweight="bold" if better else "normal")
     ax.grid(color="#f0f0f0", lw=0.5, zorder=-1)
 
 
 def common_legend(fig, p2: bool):
-    items = [Line2D([], [], color="#1f5fbf", lw=2, marker=".", label="모델이 본 과거 궤적 (입력)")]
+    items = [Line2D([], [], color="#1f5fbf", lw=2, marker=".", label="모델이 관측한 동적 에이전트의 궤적")]
     if p2:
-        items += [Line2D([], [], color="#d03030", lw=1.6, ls="--", label="가린 구간의 실제 궤적 (모델은 보지 못함)"),
-                  Line2D([], [], color="#d03030", lw=0, marker="o", mfc="none", ms=8, label="예측 시점의 실제 위치"),
-                  Line2D([], [], color="#d03030", lw=0, marker="x", ms=8, mew=2, label="모델이 추정한 위치")]
-    items += [Line2D([], [], color="black", lw=2.4, label="실제 미래 궤적 (정답)"),
-              Line2D([], [], color="#808080", lw=0, marker="s", ms=4, label="주변 에이전트"),
-              Line2D([], [], color="#3a3a3a", lw=1.5, label="모델이 받은 지도"),
-              Line2D([], [], color="#e6e6e6", lw=2, label="모델이 받지 못한 지도")]
-    fig.legend(handles=items, loc="lower center", ncol=4, fontsize=9, frameon=False)
+        items += [Line2D([], [], color="#d03030", lw=1.6, ls="--", label="occlusion 동안 에이전트가 실제로 이동한 궤적"),
+                  Line2D([], [], color="#d03030", lw=0, marker="o", mfc="none", ms=8, label="실제 위치"),
+                  Line2D([], [], color="#d03030", lw=0, marker="x", ms=8, mew=2, label="추정 위치")]
+    items += [Line2D([], [], color="black", lw=2.4, label="실제 미래 궤적"),
+              Line2D([], [], color="#808080", lw=0, marker="s", ms=4, label="주변 에이전트")]
+    fig.legend(handles=items, loc="lower center", ncol=len(items), fontsize=10, frameon=False)
 
 
 def main():
@@ -220,7 +216,7 @@ def main():
         steps = np.arange(t0 + 1, min(C.NUM_STEPS, t0 + 1 + H))
         chosen = select(load_records(mode), np.random.default_rng(0))
         os.makedirs(os.path.join(OUT, mode), exist_ok=True)
-        task = "P1 표준 예측 (1.1초 관측 → 8초 예측)" if mode == "p1" else "P2 가림 예측 (가린 뒤 t=40에서 5초 예측)"
+        task = "P1 표준 예측" if mode == "p1" else "P2 가림 예측"
         lines += [f"## {task}", ""]
         for n, (cat, r) in enumerate(chosen):
             sid, tid = r["key"]
@@ -236,13 +232,11 @@ def main():
             for ax, m in zip(axes, ("mamba", "gru")):
                 pred, prob, anchor = outs[m]
                 name = "Mamba" if m == "mamba" else "GRU"
-                v = r["m"] if m == "mamba" else r["g"]
-                draw(ax, raw, scene, sample, slot, pred, prob, anchor, t0, steps, box,
-                     f"{name} 예측 — minADE {v:.2f} m")
+                v, other = (r["m"], r["g"]) if m == "mamba" else (r["g"], r["m"])
+                draw(ax, raw, scene, sample, slot, pred, prob, anchor, t0, steps, box, f"{name} 예측", v, v < other)
             g = f", 가림 {r['G'] / 10:.1f}초" if r.get("G") else ""
-            fig.suptitle(f"{task}  |  {CAT_KO[cat]}  |  {CLS_KO.get(r['cls'], r['cls'])}, "
-                         f"{TYPE_KO.get(r['traj_type'], r['traj_type'])}{g}  |  "
-                         f"차이(Mamba − GRU) {r['d']:+.2f} m", fontsize=12)
+            sub = "1.1초 관측 후 8초 예측" if mode == "p1" else f"{r['G'] / 10:.1f}초 가림 후 5초 예측"
+            fig.suptitle(f"{task}: {sub}", fontsize=14)
             common_legend(fig, mode == "p2")
             fig.tight_layout(rect=(0, 0.07, 1, 0.95))
             fn = f"{cat}_{n:02d}_{sid}_{tid}.png"
