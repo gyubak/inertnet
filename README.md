@@ -4,6 +4,14 @@ Implementation of [PREREG.md](PREREG.md). Steps are listed in [PLAN.md](PLAN.md)
 
 ## Setup
 
+On a new pod (network volume at /workspace with the dataset and the backup):
+
+```bash
+git clone https://github.com/gyubak/inertnet /root/inertnet && cd /root/inertnet && bash scripts/pod_setup.sh
+```
+
+Manual steps:
+
 ```bash
 pip install -r requirements.txt && pip install --no-deps -e .
 # pod only (PLAN 3): fused Mamba kernels (prebuilt for torch 2.8 / CUDA 12 / cp312).
